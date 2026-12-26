@@ -49,6 +49,7 @@ int tcn75a_attr_set(const struct device *dev, enum sensor_channel chan, enum sen
 {
 	const struct tcn75a_config *config = dev->config;
 	uint8_t tx_buf[3];
+	uint16_t limit;
 
 	if ((chan != SENSOR_CHAN_AMBIENT_TEMP) && (chan != SENSOR_CHAN_ALL)) {
 		return -ENOTSUP;
@@ -65,11 +66,10 @@ int tcn75a_attr_set(const struct device *dev, enum sensor_channel chan, enum sen
 		return -ENOTSUP;
 	}
 
-	/* Convert sensor val to fixed point */
-	tx_buf[1] = (uint8_t)val->val1;
-	tx_buf[2] = TCN75A_SENSOR_TO_FIXED_PT(val->val2);
+	limit = tcn75a_sensor_value_to_reg(val);
+	sys_put_be16(limit, &tx_buf[1]);
 
-	LOG_DBG("Writing 0x%02X to limit reg %s", *(uint16_t *)(tx_buf + 1),
+	LOG_DBG("Writing 0x%04X to limit reg %s", limit,
 		tx_buf[0] == TCN75A_THYST_REG ? "THYST" : "TSET");
 
 	return i2c_write_dt(&config->i2c_spec, tx_buf, 3);
@@ -81,7 +81,7 @@ int tcn75a_attr_get(const struct device *dev, enum sensor_channel chan, enum sen
 	const struct tcn75a_config *config = dev->config;
 	uint8_t config_reg;
 	uint8_t rx_buf[2];
-	uint16_t limit, temp_lsb;
+	uint16_t limit;
 	int ret;
 
 	if ((chan != SENSOR_CHAN_AMBIENT_TEMP) && (chan != SENSOR_CHAN_ALL)) {
@@ -108,10 +108,7 @@ int tcn75a_attr_get(const struct device *dev, enum sensor_channel chan, enum sen
 
 	LOG_DBG("Read 0x%02X from %s", limit, config_reg == TCN75A_THYST_REG ? "THYST" : "TSET");
 
-	/* Convert fixed point to sensor value  */
-	val->val1 = limit >> TCN75A_TEMP_MSB_POS;
-	temp_lsb = (limit & TCN75A_TEMP_LSB_MASK);
-	val->val2 = TCN75A_FIXED_PT_TO_SENSOR(temp_lsb);
+	tcn75a_reg_to_sensor_value(limit, val);
 
 	return ret;
 }

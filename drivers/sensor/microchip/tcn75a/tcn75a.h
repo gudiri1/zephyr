@@ -17,12 +17,6 @@
 #define TCN75A_THYST_REG  0x2
 #define TCN75A_TSET_REG	  0x3
 
-/* TCN75A TEMP register constants */
-#define TCN75A_TEMP_MSB_POS  8
-#define TCN75A_TEMP_MSB_MASK 0xFF00
-#define TCN75A_TEMP_LSB_MASK 0xFF
-#define TCN75A_TEMP_LSB_POS  0
-
 /* TCN75A CONFIG register constants */
 #define TCN75A_CONFIG_ONEDOWN	BIT(7)
 #define TCN75A_CONFIG_RES(x)    (((x) & 0x3) << 5)
@@ -56,16 +50,23 @@ struct tcn75a_data {
 #endif
 };
 
-/* Helpers to convert from TCN75A temperature fixed point format
- * to sensor val2 format. When the LSB of the TCN75A temperature sample
- * is treated as an integer, the format to convert to sensor val2 is
- * FIXED_POINT_VAL * 3906.25
+/* Helpers to convert between the TCN75A temperature register format and
+ * struct sensor_value. The ambient temperature and limit registers hold a
+ * 16-bit two's complement value with 8 fractional bits, so one LSB is
+ * 1000000 / 256 = 15625 / 4 micro degrees Celsius.
  */
-#define TCN75A_FIXED_PT_TO_SENSOR(x) (((x)*3906) + ((x) >> 2))
-/* This conversion is imprecise, but because the 4 least significant bits
- * of the temperature register aren't used, it doesn't matter.
- */
-#define TCN75A_SENSOR_TO_FIXED_PT(x) ((x) / 3906)
+static inline void tcn75a_reg_to_sensor_value(uint16_t reg, struct sensor_value *val)
+{
+	int32_t micro_c = ((int32_t)(int16_t)reg * 15625) / 4;
+
+	val->val1 = micro_c / 1000000;
+	val->val2 = micro_c % 1000000;
+}
+
+static inline uint16_t tcn75a_sensor_value_to_reg(const struct sensor_value *val)
+{
+	return (uint16_t)((sensor_value_to_micro(val) * 4) / 15625);
+}
 
 #ifdef CONFIG_TCN75A_TRIGGER
 
