@@ -64,10 +64,27 @@ static inline uint32_t tmp1075_conv_time_ms(uint8_t cr_idx)
 	}
 }
 
-#if CONFIG_TMP1075_TRIGGER
-static int set_threshold_attribute(const struct device *dev, uint8_t reg, int16_t value,
-				   const char *error_msg)
+/* The temperature and limit registers hold a left-aligned 12-bit two's complement value */
+static int16_t tmp1075_reg_to_sample(uint16_t reg)
 {
+	return arithmetic_shift_right((int16_t)reg, TMP1075_DATA_NORMAL_SHIFT);
+}
+
+static void tmp1075_sample_to_sensor_value(int16_t sample, struct sensor_value *val)
+{
+	int32_t uval = (int32_t)sample * TMP1075_TEMP_SCALE;
+
+	val->val1 = uval / uCELSIUS_IN_CELSIUS;
+	val->val2 = uval % uCELSIUS_IN_CELSIUS;
+}
+
+#if CONFIG_TMP1075_TRIGGER
+static int set_threshold_attribute(const struct device *dev, uint8_t reg,
+				   const struct sensor_value *val, const char *error_msg)
+{
+	uint16_t sample = (uint16_t)(sensor_value_to_micro(val) / TMP1075_TEMP_SCALE);
+	uint16_t value = sample << TMP1075_DATA_NORMAL_SHIFT;
+
 	if (tmp1075_reg_write(dev->config, reg, value) < 0) {
 		LOG_ERR("Failed to set %s attribute!", error_msg);
 		return -EIO;
@@ -85,22 +102,12 @@ static int tmp1075_attr_set(const struct device *dev, enum sensor_channel chan,
 
 	switch (attr) {
 #if CONFIG_TMP1075_TRIGGER
-		int integer, frac;
-
 	case SENSOR_ATTR_LOWER_THRESH:
-		/* Extract integer and fractional parts from TMP1075 12-bit register value */
-		integer = (val->val1 << TMP1075_DATA_INTE_SHIFT) & TMP1075_DATA_INTE_MASK;
-		frac = ((val->val2 / TMP1075_TEMP_SCALE) << TMP1075_DATA_FRAC_SHIFT) &
-		       TMP1075_DATA_FRAC_MASK;
-		return set_threshold_attribute(dev, TMP1075_REG_TLOW, integer | frac,
+		return set_threshold_attribute(dev, TMP1075_REG_TLOW, val,
 					       "SENSOR_ATTR_LOWER_THRESH");
 
 	case SENSOR_ATTR_UPPER_THRESH:
-		/* Extract integer and fractional parts from TMP1075 12-bit register value */
-		integer = (val->val1 << TMP1075_DATA_INTE_SHIFT) & TMP1075_DATA_INTE_MASK;
-		frac = ((val->val2 / TMP1075_TEMP_SCALE) << TMP1075_DATA_FRAC_SHIFT) &
-		       TMP1075_DATA_FRAC_MASK;
-		return set_threshold_attribute(dev, TMP1075_REG_THIGH, integer | frac,
+		return set_threshold_attribute(dev, TMP1075_REG_THIGH, val,
 					       "SENSOR_ATTR_UPPER_THRESH");
 #endif
 
@@ -119,9 +126,8 @@ static int get_threshold_attribute(const struct device *dev, uint8_t reg, struct
 		LOG_ERR("Failed to get %s attribute!", error_msg);
 		return -EIO;
 	}
-	val->val1 = (value & TMP1075_DATA_INTE_MASK) >> TMP1075_DATA_INTE_SHIFT;
-	val->val2 =
-		((value & TMP1075_DATA_FRAC_MASK) >> TMP1075_DATA_FRAC_SHIFT) * TMP1075_TEMP_SCALE;
+	tmp1075_sample_to_sensor_value(tmp1075_reg_to_sample(value), val);
+
 	return 0;
 }
 #endif
@@ -175,7 +181,7 @@ static int tmp1075_sample_fetch(const struct device *dev, enum sensor_channel ch
 	if (tmp1075_reg_read(cfg, TMP1075_REG_TEMPERATURE, &val) < 0) {
 		return -EIO;
 	}
-	drv_data->sample = arithmetic_shift_right((int16_t)val, TMP1075_DATA_NORMAL_SHIFT);
+	drv_data->sample = tmp1075_reg_to_sample(val);
 	return 0;
 }
 
@@ -183,15 +189,12 @@ static int tmp1075_channel_get(const struct device *dev, enum sensor_channel cha
 			       struct sensor_value *val)
 {
 	struct tmp1075_data *drv_data = dev->data;
-	int32_t uval;
 
 	if (chan != SENSOR_CHAN_AMBIENT_TEMP) {
 		return -ENOTSUP;
 	}
 
-	uval = (int32_t)drv_data->sample * TMP1075_TEMP_SCALE;
-	val->val1 = uval / uCELSIUS_IN_CELSIUS;
-	val->val2 = uval % uCELSIUS_IN_CELSIUS;
+	tmp1075_sample_to_sensor_value(drv_data->sample, val);
 
 	return 0;
 }
